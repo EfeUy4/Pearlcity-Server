@@ -1,77 +1,177 @@
 import dotenv from "dotenv";
-import express, { Request, Response } from "express";
-import cors from "cors";
-import { verifyTransporter } from "./services/emailConfig";
-import { contactUsMail, newsletterMail, registerCourseFeedbackMail, registerCourseMail } from "./services/emailService";
 
-// Load environment variables
+// Local development only. On Vercel the variables come from project settings.
 dotenv.config();
 
+import express, { type NextFunction, type Request, type Response } from "express";
+import cors from "cors";
+import { describeError } from "./errors";
+import { smtpConfig, verifyTransporter, type VerifyResult } from "./services/emailConfig";
+import {
+	contactUsMail,
+	newsletterMail,
+	registerCourseFeedbackMail,
+	registerCourseMail,
+} from "./services/emailService";
+
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT) || 5000;
 
-// middlewares
+app.disable("x-powered-by");
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
 
-// Verify Email Transporter
-(async () => {
-	await verifyTransporter();
-})();
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Start the server
-app.listen(PORT, () => {
-	console.log(`Listening on port ${PORT}`);
-});
+function missingFields(fields: Record<string, unknown>) {
+	return Object.entries(fields)
+		.filter(([, value]) => value === undefined || value === null || String(value).trim() === "")
+		.map(([key]) => key);
+}
+
+function badRequest(res: Response, message: string) {
+	res.status(400).json({ message });
+}
+
+function fail(res: Response, route: string, error: unknown) {
+	const { code, message } = describeError(error);
+	console.error(`[${route}] ${code ?? "ERROR"}: ${message}`);
+	res.status(500).json({ message: "Failed to send email", code });
+}
 
 // Default route
-app.get("/", (req: Request, res: Response) => {
-	res.send("API running 🥳");
+app.get("/", (_req: Request, res: Response) => {
+	res.json({ status: "ok", service: "pearlcity-server" });
 });
 
-// contact mail route
-app.post("/api/contact-us", async (req: Request, res: Response) => {
-	const { email, name, subject, message } = req.body;
-	try {
-		const mailRes: any = await contactUsMail(email, name, subject, message);
-		if (mailRes.error) throw new Error(mailRes.error);
+// Health / SMTP diagnostics. `?verify=1` performs a real SMTP handshake.
+// Set HEALTH_TOKEN to require `?token=...` on the verify call.
+let lastVerify: { at: number; result: VerifyResult } | undefined;
+const VERIFY_TTL_MS = 60_000;
 
-		res.status(200).json({ message: "Mail Sent Successfully..." });
+app.get("/api/health", async (req: Request, res: Response) => {
+	const config = smtpConfig();
+
+	if (req.query.verify !== "1") {
+		res.json({ ok: true, uptimeSeconds: Math.round(process.uptime()), smtp: config });
+		return;
+	}
+
+	const token = process.env.HEALTH_TOKEN;
+	if (token && req.query.token !== token) {
+		res.status(401).json({ message: "Unauthorized" });
+		return;
+	}
+
+	if (lastVerify && Date.now() - lastVerify.at < VERIFY_TTL_MS) {
+		res.status(lastVerify.result.ok ? 200 : 503).json({
+			ok: lastVerify.result.ok,
+			smtp: config,
+			verify: lastVerify.result,
+			cached: true,
+		});
+		return;
+	}
+
+	const result = await verifyTransporter();
+	lastVerify = { at: Date.now(), result };
+
+	res.status(result.ok ? 200 : 503).json({ ok: result.ok, smtp: config, verify: result });
+});
+
+// Contact mail route
+app.post("/api/contact-us", async (req: Request, res: Response) => {
+	const { email, name, subject, message } = req.body ?? {};
+
+	const missing = missingFields({ email, name, subject, message });
+	if (missing.length) return badRequest(res, `Missing required fields: ${missing.join(", ")}`);
+	if (!EMAIL_PATTERN.test(String(email).trim())) return badRequest(res, "Invalid email address");
+
+	try {
+		await contactUsMail(email, name, subject, message);
+		res.status(200).json({ message: "Mail sent successfully." });
 	} catch (error) {
-		console.error("Error sending email:", error);
-		res.status(500).json({ message: "Failed to send email" });
+		fail(res, "contact-us", error);
 	}
 });
 
 // Register course route
 app.post("/api/register-course", async (req: Request, res: Response) => {
+	const body = req.body ?? {};
+
+	const missing = missingFields({ fullName: body.fullName, email: body.email, courseId: body.courseId });
+	if (missing.length) return badRequest(res, `Missing required fields: ${missing.join(", ")}`);
+	if (!EMAIL_PATTERN.test(String(body.email).trim())) return badRequest(res, "Invalid email address");
+
 	try {
-		const mailRes: any = await registerCourseMail({ ...req.body });
-		if (mailRes.error) throw new Error(mailRes.error);
-
-		const mailRes2: any = await registerCourseFeedbackMail(
-			req.body.fullName,
-			req.body.email,
-			req.body.courseId,
-		);
-		if (mailRes2.error) throw new Error(mailRes2.error);
-
-		res.status(200).json({ message: "Reg Successfully 🎉, we've sent you an email." });
+		await registerCourseMail({
+			fullName: body.fullName,
+			email: body.email,
+			phone: body.phone ?? "",
+			courseId: body.courseId,
+			experience: body.experience ?? "",
+			laptop: body.laptop ?? "",
+			about: body.about ?? "",
+			hearAbout: Array.isArray(body.hearAbout) ? body.hearAbout : [],
+			paymentOption: body.paymentOption ?? "",
+			agreeToTerms: Boolean(body.agreeToTerms),
+		});
 	} catch (error) {
-		console.error("Error sending email:", error);
-		res.status(500).json({ message: "Failed to send email" });
+		fail(res, "register-course", error);
+		return;
 	}
+
+	// The team has been notified at this point, so a failing confirmation mail
+	// must not turn a successful registration into a 500.
+	try {
+		await registerCourseFeedbackMail(body.fullName, body.email, body.courseId);
+	} catch (error) {
+		const { code, message } = describeError(error);
+		console.error(`[register-course] confirmation mail failed ${code ?? ""}: ${message}`);
+	}
+
+	res.status(200).json({ message: "Registration received. A confirmation email has been sent." });
 });
 
-// Register course route
+// Newsletter subscription route
 app.post("/api/newsletter-sub", async (req: Request, res: Response) => {
-	try {
-		const mailRes: any = await newsletterMail(req.body.email);
-		if (mailRes.error) throw new Error(mailRes.error);
+	const email = req.body?.email;
 
-		res.status(200).json({ message: "Mail Sent Successfully..." });
+	if (!email || !String(email).trim()) return badRequest(res, "Missing required fields: email");
+	if (!EMAIL_PATTERN.test(String(email).trim())) return badRequest(res, "Invalid email address");
+
+	try {
+		await newsletterMail(email);
+		res.status(200).json({ message: "Mail sent successfully." });
 	} catch (error) {
-		console.error("Error sending email:", error);
-		res.status(500).json({ message: "Failed to send email" });
+		fail(res, "newsletter-sub", error);
 	}
 });
+
+app.use((_req: Request, res: Response) => {
+	res.status(404).json({ message: "Not found" });
+});
+
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+	const isParseError =
+		error instanceof SyntaxError || (error as { type?: string } | undefined)?.type === "entity.parse.failed";
+
+	if (isParseError) {
+		badRequest(res, "Invalid JSON body");
+		return;
+	}
+
+	const { code, message } = describeError(error);
+	console.error(`[unhandled] ${code ?? "ERROR"}: ${message}`);
+	res.status(500).json({ message: "Internal server error" });
+});
+
+// Vercel imports the app and handles requests itself; only listen locally.
+if (!process.env.VERCEL) {
+	app.listen(PORT, () => {
+		console.log(`Listening on port ${PORT}`);
+		console.log(`SMTP target: ${smtpConfig().host}:${smtpConfig().port} (secure: ${smtpConfig().secure})`);
+	});
+}
+
+export default app;

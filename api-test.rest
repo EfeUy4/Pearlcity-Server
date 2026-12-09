@@ -1,13 +1,45 @@
 @baseUrl = http://localhost:5000
 
-POST http://localhost:5000/send-mail
+### Health
+GET {{baseUrl}}/api/health
+
+### Health (real SMTP handshake)
+GET {{baseUrl}}/api/health?verify=1
+
+### Contact us
+POST {{baseUrl}}/api/contact-us
 Content-Type: application/json
 
 {
-  "mails": "khameleonstorm@gmail.com",
-  "subject": "testing logo",
-  "message": "Heyy Spam added a new logo, lets see if it works"
+  "email": "khameleonstorm@gmail.com",
+  "name": "Storm",
+  "subject": "Testing the contact form",
+  "message": "Hey, this is a test message."
+}
+
+### Register course
+POST {{baseUrl}}/api/register-course
+Content-Type: application/json
+
+{
+  "fullName": "Storm Beynd",
+  "email": "khameleonstorm@gmail.com",
+  "phone": "08000000000",
+  "courseId": "frontend-development",
+  "experience": "Beginner",
+  "laptop": "Yes",
+  "about": "Testing the registration endpoint.",
+  "hearAbout": ["Instagram", "Friend"],
+  "paymentOption": "Full payment",
+  "agreeToTerms": true
+}
+
+### Newsletter subscription
+POST {{baseUrl}}/api/newsletter-sub
+Content-Type: application/json
+
+{
+  "email": "khameleonstorm@gmail.com"
 }
 
 ###
-

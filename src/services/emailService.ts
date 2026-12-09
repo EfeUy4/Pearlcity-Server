@@ -1,32 +1,61 @@
 import { emailTemplate } from "./emailTemplate";
-import { transporter } from "./emailConfig";
+import { getTransporter, smtpFrom } from "./emailConfig";
+import { describeError } from "../errors";
 
-const sendMail = (mailData: any) => {
-	return new Promise((resolve, reject) => {
-		transporter.sendMail(mailData, (err: any, info: any) => {
-			if (err) {
-				console.error(err);
-				reject(err);
-			} else {
-				console.log(info);
-				resolve(info);
-			}
-		});
-	});
-};
+const RETRIES = 2;
+const RETRY_DELAY_MS = 400;
 
-const sendMailWithRetry = async (mailData: any, retries = 3) => {
-	for (let i = 0; i < retries; i++) {
+// Keep SMTP work well inside the function duration, even on a cold start.
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function text(value: unknown, max = 4000) {
+	return String(value ?? "")
+		.trim()
+		.slice(0, max);
+}
+
+function escapeHtml(value: unknown, max = 4000) {
+	return text(value, max)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+}
+
+// Prevent header injection (CR/LF in names or subjects).
+function header(value: unknown, max = 200) {
+	return text(value, max).replace(/[\r\n]+/g, " ");
+}
+
+function address(value: unknown) {
+	return text(value, 320).replace(/[\r\n\s]+/g, "");
+}
+
+// Nodemailer's Address type requires a name, so fall back to a bare address.
+function mailbox(name: unknown, addr: string) {
+	const safeName = header(name, 120);
+	return safeName ? { name: safeName, address: addr } : addr;
+}
+
+const sendMailWithRetry = async (mailData: Parameters<ReturnType<typeof getTransporter>["sendMail"]>[0]) => {
+	let lastError: unknown;
+
+	for (let attempt = 1; attempt <= RETRIES; attempt++) {
 		try {
-			return await sendMail(mailData);
+			return await getTransporter().sendMail(mailData);
 		} catch (error) {
-			if (i === retries - 1) throw error;
-			console.log(`Retrying sendMail... Attempt ${i + 1}`);
+			lastError = error;
+			const { code, message } = describeError(error);
+			console.error(`sendMail failed (attempt ${attempt}/${RETRIES})`, code ?? "", message);
+
+			if (attempt < RETRIES) await delay(RETRY_DELAY_MS * attempt);
 		}
 	}
+
+	throw lastError;
 };
 
-// Optional helper to format course names from IDs
 function formatCourseName(courseId: string) {
 	const map: Record<string, string> = {
 		"frontend-development": "Frontend Development",
@@ -39,7 +68,6 @@ function formatCourseName(courseId: string) {
 	return map[courseId] || "Tech";
 }
 
-// Optional helper to format course names from IDs
 function emailPreference(courseId: string) {
 	const map: Record<string, string> = {
 		"frontend-development": "frontend@pearl-itcity.com",
@@ -54,29 +82,23 @@ function emailPreference(courseId: string) {
 
 // Contact Us Mail
 export async function contactUsMail(email: string, name: string, subject: string, message: string) {
-	try {
-		const bodyContent = `
-      <p>New Message from</p>
-      <p>Full Name: ${name}</p>
-      <p>Email: ${email}</p>
-      <p>Message: ${message}</p>
+	const bodyContent = `
+      <p>New message from</p>
+      <p><strong>Full Name:</strong> ${escapeHtml(name)}</p>
+      <p><strong>Email:</strong> ${escapeHtml(email)}</p>
+      <p><strong>Message:</strong><br/>${escapeHtml(message, 8000).replace(/\r?\n/g, "<br/>")}</p>
     `;
 
-		const mailOptions = {
-			from: `${name} <frontdesk@pearl-itcity.com>`,
-			to: "info@pearl-itcity.com",
-			subject,
-			html: emailTemplate(bodyContent),
-		};
-
-		return await sendMailWithRetry(mailOptions);
-	} catch (error) {
-		return { error: error instanceof Error && error.message };
-	}
+	return sendMailWithRetry({
+		from: mailbox(name || "Website Contact", smtpFrom()),
+		replyTo: mailbox(name, address(email)),
+		to: "info@pearl-itcity.com",
+		subject: header(subject) || "New message from the website",
+		html: emailTemplate(bodyContent),
+	});
 }
 
-// Register Course Mail
-export async function registerCourseMail(data: {
+export type RegisterCoursePayload = {
 	fullName: string;
 	email: string;
 	phone: string;
@@ -87,86 +109,77 @@ export async function registerCourseMail(data: {
 	hearAbout: string[];
 	paymentOption: string;
 	agreeToTerms: boolean;
-}) {
-	try {
-		const bodyContent = `
+};
+
+// Register Course Mail
+export async function registerCourseMail(data: RegisterCoursePayload) {
+	const courseName = formatCourseName(data.courseId);
+	const hearAbout = Array.isArray(data.hearAbout) ? data.hearAbout.map((item) => text(item, 120)) : [];
+
+	const bodyContent = `
       <h3>New Course Registration</h3>
-      <p><strong>Full Name:</strong> ${data.fullName}</p>
-      <p><strong>Email:</strong> ${data.email}</p>
-      <p><strong>Phone:</strong> ${data.phone}</p>
-      <p><strong>Course:</strong> ${formatCourseName(data.courseId)} </p>
-      <p><strong>Experience Level:</strong> ${data.experience}</p>
-      <p><strong>Laptop Available:</strong> ${data.laptop}</p>
-      <p><strong>About:</strong> ${data.about}</p>
-      <p><strong>Heard About Us Via:</strong> ${data.hearAbout.join(", ")}</p>
-      <p><strong>Payment Option:</strong> ${data.paymentOption}</p>
+      <p><strong>Full Name:</strong> ${escapeHtml(data.fullName, 160)}</p>
+      <p><strong>Email:</strong> ${escapeHtml(data.email, 320)}</p>
+      <p><strong>Phone:</strong> ${escapeHtml(data.phone, 40)}</p>
+      <p><strong>Course:</strong> ${escapeHtml(courseName)}</p>
+      <p><strong>Experience Level:</strong> ${escapeHtml(data.experience, 200)}</p>
+      <p><strong>Laptop Available:</strong> ${escapeHtml(data.laptop, 200)}</p>
+      <p><strong>About:</strong> ${escapeHtml(data.about, 4000)}</p>
+      <p><strong>Heard About Us Via:</strong> ${escapeHtml(hearAbout.join(", "), 500)}</p>
+      <p><strong>Payment Option:</strong> ${escapeHtml(data.paymentOption, 200)}</p>
       <p><strong>Agreed to Terms:</strong> ${data.agreeToTerms ? "Yes" : "No"}</p>
     `;
 
-		const mailOptions = {
-			from: `${data.fullName} <frontdesk@pearl-itcity.com>`,
-			to: `${emailPreference(data.courseId)} `,
-			subject: "New Course Registration",
-			html: emailTemplate(bodyContent),
-		};
-
-		return await sendMailWithRetry(mailOptions);
-	} catch (error) {
-		return { error: error instanceof Error && error.message };
-	}
+	return sendMailWithRetry({
+		from: mailbox(data.fullName || "Course Registration", smtpFrom()),
+		replyTo: mailbox(data.fullName, address(data.email)),
+		to: emailPreference(data.courseId),
+		subject: `New Course Registration - ${courseName}`,
+		html: emailTemplate(bodyContent),
+	});
 }
 
 // Newsletter Subscription Mail
 export async function newsletterMail(email: string) {
-	try {
-		const bodyContent = `
+	const bodyContent = `
       <p>New Newsletter Subscriber:</p>
-      <p><strong>Email:</strong> ${email}</p>
+      <p><strong>Email:</strong> ${escapeHtml(email, 320)}</p>
     `;
 
-		const mailOptions = {
-			from: `Newsletter <frontdesk@pearl-itcity.com>`,
-			to: "info@pearl-itcity.com",
-			subject: "New Newsletter Subscription",
-			html: emailTemplate(bodyContent),
-		};
-
-		return await sendMailWithRetry(mailOptions);
-	} catch (error) {
-		return { error: error instanceof Error && error.message };
-	}
+	return sendMailWithRetry({
+		from: mailbox("Pearlcity Hub Newsletter", smtpFrom()),
+		replyTo: address(email),
+		to: "info@pearl-itcity.com",
+		subject: "New Newsletter Subscription",
+		html: emailTemplate(bodyContent),
+	});
 }
 
 // User Feedback Mail after Registration
 export async function registerCourseFeedbackMail(fullName: string, email: string, courseId: string) {
-	try {
-		const courseName = formatCourseName(courseId); // Optional: make course name user-friendly
-		const firstName = fullName.split(" ")[0];
+	const courseName = formatCourseName(courseId);
+	const firstName = text(fullName, 160).split(/\s+/)[0] || "there";
+	const courseEmail = emailPreference(courseId);
 
-		const bodyContent = `
-      <p>Dear ${firstName},</p>
+	const bodyContent = `
+      <p>Dear ${escapeHtml(firstName)},</p>
 
-      <p>Thank you for registering for our <strong>${courseName}</strong> Training Program! We’re thrilled to have you on board and can’t wait to help you build and enhance your ${courseName} skills.</p>
+      <p>Thank you for registering for our <strong>${escapeHtml(courseName)}</strong> Training Program! We're thrilled to have you on board and can't wait to help you build and enhance your ${escapeHtml(courseName)} skills.</p>
 
       <p>Our team is currently processing your registration, and we'll be in touch shortly with all the necessary details, including the program schedule, access instructions, and resources.</p>
 
-      <p>In the meantime, if you have any questions or need assistance, feel free to reach out to us at <a href="${emailPreference(courseId)}">${emailPreference(courseId)}</a> or ‪+234 906 561 6298‬.</p>
+      <p>In the meantime, if you have any questions or need assistance, feel free to reach out to us at <a href="mailto:${escapeHtml(courseEmail)}">${escapeHtml(courseEmail)}</a> or +234 906 561 6298.</p>
 
-      <p>We're excited to support your journey into the world of ${courseName}!</p>
+      <p>We're excited to support your journey into the world of ${escapeHtml(courseName)}!</p>
 
       <p>Warm regards,</p>
-      <p><strong>${courseName} Team</strong><br/>Pearlcity Hub</p>
+      <p><strong>${escapeHtml(courseName)} Team</strong><br/>Pearlcity Hub</p>
     `;
 
-		const mailOptions = {
-			from: `Pearlcity Hub <frontdesk@pearl-itcity.com>`,
-			to: email,
-			subject: `Welcome to our ${courseName} Training Program!`,
-			html: emailTemplate(bodyContent),
-		};
-
-		return await sendMailWithRetry(mailOptions);
-	} catch (error) {
-		return { error: error instanceof Error && error.message };
-	}
+	return sendMailWithRetry({
+		from: mailbox("Pearlcity Hub", smtpFrom()),
+		to: address(email),
+		subject: `Welcome to our ${courseName} Training Program!`,
+		html: emailTemplate(bodyContent),
+	});
 }
