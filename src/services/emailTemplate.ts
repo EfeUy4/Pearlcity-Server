@@ -21,7 +21,7 @@ export function emailTemplate(bodyContent: string) {
             <!-- Footer -->
             <tr>
               <td align="center" style="padding: 20px; background: #13160F; color: #fafafa; font-size: 12px;">
-                © 2025 Pearlcity Hub | All Rights Reserved
+                © ${new Date().getFullYear()} Pearlcity Hub | All Rights Reserved
               </td>
             </tr>
           </table>

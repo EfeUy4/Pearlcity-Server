@@ -3,7 +3,7 @@ import { describeError } from "../errors";
 
 const DEFAULT_HOST = "smtp.hostinger.com";
 const DEFAULT_PORT = 465;
-const DEFAULT_FROM = "frontdesk@pearl-itcity.com";
+const DEFAULT_FROM = "frontdesk@pearlcityhub.com";
 
 // Hostinger mailbox passwords are sometimes stored with quotes in .env files.
 function clean(value: string | undefined) {

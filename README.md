@@ -20,11 +20,15 @@ Small Express API that sends Pearlcity Hub's contact, course registration and ne
 | `SMTP_HOST`   | `smtp.hostinger.com`    |                                                              |
 | `SMTP_PORT`   | `465`                   | Hostinger supports `465` (TLS) and `587` (STARTTLS)           |
 | `SMTP_SECURE` | `true` when port is 465 |                                                              |
-| `SMTP_USER`   | –                       | Required. The full mailbox address.                           |
+| `SMTP_USER`   | –                       | Required. The full mailbox address (`frontdesk@pearlcityhub.com`). |
 | `SMTP_PASS`   | –                       | Required. Use an app/mailbox password, not the cPanel login.  |
-| `SMTP_FROM`   | `SMTP_USER`             | Must be an address the mailbox may send as, or Hostinger rejects the message with `550`. |
+| `SMTP_FROM`   | `SMTP_USER`             | Must be an address the mailbox may send as, on a domain with SPF. |
+| `MAIL_DOMAIN` | `pearlcityhub.com`      | Domain used for the contact/course/newsletter inboxes.        |
+| `CONTACT_TO`  | `info@$MAIL_DOMAIN`     | Where contact and newsletter notifications are delivered.     |
 | `HEALTH_TOKEN`| –                       | Optional. Required as `?token=` when set.                     |
 | `PORT`        | `5000`                  | Local only; Vercel handles this.                              |
+
+> `pearl-itcity.com` (used in earlier versions) is **not a registered domain** — it returns NXDOMAIN, so any mailbox on it fails SMTP auth with `535`. The live domain is `pearlcityhub.com`.
 
 Copy `.env.example` to `.env` for local development.
 
@@ -39,7 +43,7 @@ curl "http://localhost:5000/api/health?verify=1"
 ## Deploying to Vercel
 
 1. Import the repo at [vercel.com/new](https://vercel.com/new) and keep the default build settings — Vercel detects the Express app from `src/index.ts` (no `vercel.json` needed).
-2. Add `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (and optionally `SMTP_HOST`, `SMTP_PORT`, `HEALTH_TOKEN`) under **Settings → Environment Variables** for Production and Preview.
+2. Add `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (and optionally `SMTP_HOST`, `SMTP_PORT`, `MAIL_DOMAIN`, `CONTACT_TO`, `HEALTH_TOKEN`) under **Settings → Environment Variables** for Production and Preview.
 3. **Redeploy** — environment changes only apply to new deployments.
 4. Open `https://<project>.vercel.app/api/health?verify=1`. A working setup returns:
 

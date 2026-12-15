@@ -14,6 +14,10 @@ function text(value: unknown, max = 4000) {
 		.slice(0, max);
 }
 
+function clean(value: string | undefined) {
+	return value?.trim().replace(/^['"]|['"]$/g, "");
+}
+
 function escapeHtml(value: unknown, max = 4000) {
 	return text(value, max)
 		.replace(/&/g, "&amp;")
@@ -68,16 +72,30 @@ function formatCourseName(courseId: string) {
 	return map[courseId] || "Tech";
 }
 
+// Real mail domain. Overridable so a domain change never needs a code change.
+function mailDomain() {
+	return clean(process.env.MAIL_DOMAIN) || "pearlcityhub.com";
+}
+
+function inbox(local: string) {
+	return `${local}@${mailDomain()}`;
+}
+
+const COURSE_INBOX: Record<string, string> = {
+	"frontend-development": "frontend",
+	"backend-development": "backend",
+	"fullstack-development": "fullstack",
+	"graphic-design": "graphic.design",
+	"ui-ux-design": "graphic.design",
+	"cloud-fundamentals": "frontdesk",
+};
+
 function emailPreference(courseId: string) {
-	const map: Record<string, string> = {
-		"frontend-development": "frontend@pearl-itcity.com",
-		"backend-development": "backend@pearl-itcity.com",
-		"fullstack-development": "fullstack@pearl-itcity.com",
-		"graphic-design": "graphic.design@pearl-itcity.com",
-		"ui-ux-design": "graphic.design@pearl-itcity.com",
-		"cloud-fundamentals": "frontdesk@pearl-itcity.com",
-	};
-	return map[courseId] || "frontdesk@pearl-itcity.com";
+	return inbox(COURSE_INBOX[courseId] || "frontdesk");
+}
+
+function contactInbox() {
+	return clean(process.env.CONTACT_TO) || inbox("info");
 }
 
 // Contact Us Mail
@@ -92,7 +110,7 @@ export async function contactUsMail(email: string, name: string, subject: string
 	return sendMailWithRetry({
 		from: mailbox(name || "Website Contact", smtpFrom()),
 		replyTo: mailbox(name, address(email)),
-		to: "info@pearl-itcity.com",
+		to: contactInbox(),
 		subject: header(subject) || "New message from the website",
 		html: emailTemplate(bodyContent),
 	});
@@ -149,7 +167,7 @@ export async function newsletterMail(email: string) {
 	return sendMailWithRetry({
 		from: mailbox("Pearlcity Hub Newsletter", smtpFrom()),
 		replyTo: address(email),
-		to: "info@pearl-itcity.com",
+		to: contactInbox(),
 		subject: "New Newsletter Subscription",
 		html: emailTemplate(bodyContent),
 	});
