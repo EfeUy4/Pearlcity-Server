@@ -24,7 +24,7 @@ Small Express API that sends Pearlcity Hub's contact, course registration and ne
 | `SMTP_PASS`   | –                       | Required. Use an app/mailbox password, not the cPanel login.  |
 | `SMTP_FROM`   | `SMTP_USER`             | Must be an address the mailbox may send as, on a domain with SPF. |
 | `MAIL_DOMAIN` | `pearlcityhub.com`      | Domain used for the contact/course/newsletter inboxes.        |
-| `CONTACT_TO`  | `info@$MAIL_DOMAIN`     | Where contact and newsletter notifications are delivered.     |
+| `CONTACT_TO`  | `info@$MAIL_DOMAIN`     | Single inbox for contact, newsletter and course notifications. |
 | `HEALTH_TOKEN`| –                       | Optional. Required as `?token=` when set.                     |
 | `PORT`        | `5000`                  | Local only; Vercel handles this.                              |
 

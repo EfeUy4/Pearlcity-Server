@@ -3,7 +3,7 @@ import { describeError } from "../errors";
 
 const DEFAULT_HOST = "smtp.hostinger.com";
 const DEFAULT_PORT = 465;
-const DEFAULT_FROM = "frontdesk@pearlcityhub.com";
+const DEFAULT_FROM = "info@pearlcityhub.com";
 
 // Hostinger mailbox passwords are sometimes stored with quotes in .env files.
 function clean(value: string | undefined) {
@@ -80,9 +80,9 @@ export function getTransporter(): Transporter {
 		auth: { user, pass },
 		// Deliberately not pooled (`pool: true`): Vercel pauses idle instances and
 		// pooled sockets are dead when the instance resumes.
-		connectionTimeout: 10_000,
-		greetingTimeout: 10_000,
-		socketTimeout: 20_000,
+		connectionTimeout: 8_000,
+		greetingTimeout: 8_000,
+		socketTimeout: 15_000,
 		dnsTimeout: 5_000,
 		tls: { minVersion: "TLSv1.2" },
 	});

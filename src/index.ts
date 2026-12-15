@@ -5,6 +5,7 @@ dotenv.config();
 
 import express, { type NextFunction, type Request, type Response } from "express";
 import cors from "cors";
+import { waitUntil } from "@vercel/functions";
 import { describeError } from "./errors";
 import { smtpConfig, verifyTransporter, type VerifyResult } from "./services/emailConfig";
 import {
@@ -121,14 +122,16 @@ app.post("/api/register-course", async (req: Request, res: Response) => {
 		return;
 	}
 
-	// The team has been notified at this point, so a failing confirmation mail
-	// must not turn a successful registration into a 500.
-	try {
-		await registerCourseFeedbackMail(body.fullName, body.email, body.courseId);
-	} catch (error) {
+	// The team has been notified at this point. The confirmation mail is sent
+	// after the response so a slow SMTP session cannot stall the request (which
+	// shows up in the browser as net::ERR_TIMED_OUT). `waitUntil` keeps the
+	// function alive on Vercel until the send settles.
+	const confirmation = registerCourseFeedbackMail(body.fullName, body.email, body.courseId).catch((error) => {
 		const { code, message } = describeError(error);
 		console.error(`[register-course] confirmation mail failed ${code ?? ""}: ${message}`);
-	}
+	});
+
+	if (process.env.VERCEL) waitUntil(confirmation);
 
 	res.status(200).json({ message: "Registration received. A confirmation email has been sent." });
 });

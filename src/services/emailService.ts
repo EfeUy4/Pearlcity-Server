@@ -5,6 +5,9 @@ import { describeError } from "../errors";
 const RETRIES = 2;
 const RETRY_DELAY_MS = 400;
 
+// Retrying these cannot succeed and only makes the request slower.
+const PERMANENT_ERRORS = new Set(["EAUTH", "EENVELOPE"]);
+
 // Keep SMTP work well inside the function duration, even on a cold start.
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -53,6 +56,7 @@ const sendMailWithRetry = async (mailData: Parameters<ReturnType<typeof getTrans
 			const { code, message } = describeError(error);
 			console.error(`sendMail failed (attempt ${attempt}/${RETRIES})`, code ?? "", message);
 
+			if (code && PERMANENT_ERRORS.has(code)) break;
 			if (attempt < RETRIES) await delay(RETRY_DELAY_MS * attempt);
 		}
 	}
@@ -81,19 +85,7 @@ function inbox(local: string) {
 	return `${local}@${mailDomain()}`;
 }
 
-const COURSE_INBOX: Record<string, string> = {
-	"frontend-development": "frontend",
-	"backend-development": "backend",
-	"fullstack-development": "fullstack",
-	"graphic-design": "graphic.design",
-	"ui-ux-design": "graphic.design",
-	"cloud-fundamentals": "frontdesk",
-};
-
-function emailPreference(courseId: string) {
-	return inbox(COURSE_INBOX[courseId] || "frontdesk");
-}
-
+// Every notification goes to one inbox; the per-course mailboxes were retired.
 function contactInbox() {
 	return clean(process.env.CONTACT_TO) || inbox("info");
 }
@@ -151,7 +143,7 @@ export async function registerCourseMail(data: RegisterCoursePayload) {
 	return sendMailWithRetry({
 		from: mailbox(data.fullName || "Course Registration", smtpFrom()),
 		replyTo: mailbox(data.fullName, address(data.email)),
-		to: emailPreference(data.courseId),
+		to: contactInbox(),
 		subject: `New Course Registration - ${courseName}`,
 		html: emailTemplate(bodyContent),
 	});
@@ -177,7 +169,7 @@ export async function newsletterMail(email: string) {
 export async function registerCourseFeedbackMail(fullName: string, email: string, courseId: string) {
 	const courseName = formatCourseName(courseId);
 	const firstName = text(fullName, 160).split(/\s+/)[0] || "there";
-	const courseEmail = emailPreference(courseId);
+	const courseEmail = contactInbox();
 
 	const bodyContent = `
       <p>Dear ${escapeHtml(firstName)},</p>
